@@ -27,6 +27,10 @@ pub enum DType {
     F32,
     F16,
     BF16,
+    /// 8-bit float with 4 exponent bits (`float8_e4m3fn`): no infinities.
+    F8E4M3,
+    /// 8-bit float with 5 exponent bits, with infinities and NaN as in IEEE 754.
+    F8E5M2,
     I64,
     I32,
     I16,
@@ -45,6 +49,8 @@ impl DType {
             DType::F32 => "F32",
             DType::F16 => "F16",
             DType::BF16 => "BF16",
+            DType::F8E4M3 => "F8_E4M3",
+            DType::F8E5M2 => "F8_E5M2",
             DType::I64 => "I64",
             DType::I32 => "I32",
             DType::I16 => "I16",
@@ -57,6 +63,8 @@ impl DType {
         }
     }
 
+    /// Whether the sweep quantizes tensors of this type. FP8 is already one byte
+    /// per value, so it is not listed and is copied through unchanged.
     pub fn is_float(&self) -> bool {
         matches!(self, DType::F64 | DType::F32 | DType::F16 | DType::BF16)
     }
@@ -66,7 +74,7 @@ impl DType {
             Self::F64 | Self::I64 | Self::U64 => 8,
             Self::F32 | Self::I32 | Self::U32 => 4,
             Self::F16 | Self::BF16 | Self::I16 | Self::U16 => 2,
-            Self::I8 | Self::U8 | Self::BOOL => 1,
+            Self::F8E4M3 | Self::F8E5M2 | Self::I8 | Self::U8 | Self::BOOL => 1,
         }
     }
 }
@@ -113,6 +121,25 @@ impl TensorData {
     }
 }
 
+/// Decode one `F8_E4M3` byte (exponent bias 7). Only `S.1111.111` is NaN, and
+/// there are no infinities, so the largest value is 448.
+fn f8_e4m3_to_f32(byte: u8) -> f32 {
+    let sign = if byte & 0x80 == 0 { 1.0 } else { -1.0 };
+    let exponent = i32::from((byte >> 3) & 0x0f);
+    let mantissa = f32::from(byte & 0x07);
+    match (exponent, byte & 0x07) {
+        (0, _) => sign * mantissa / 8.0 * 2f32.powi(-6),
+        (15, 7) => f32::NAN.copysign(sign),
+        _ => sign * (1.0 + mantissa / 8.0) * 2f32.powi(exponent - 7),
+    }
+}
+
+/// Decode one `F8_E5M2` byte (exponent bias 15), with IEEE 754 infinities and NaN.
+fn f8_e5m2_to_f32(byte: u8) -> f32 {
+    // E5M2 is the high byte of an F16 with the same exponent layout.
+    f16::from_bits(u16::from(byte) << 8).to_f32()
+}
+
 /// Decode raw tensor bytes into `Vec<f32>` for supported floating-point and byte-int dtypes.
 pub(crate) fn decode_f32(dtype: &DType, name: &str, raw: &[u8]) -> Result<Vec<f32>, String> {
     match dtype {
@@ -132,6 +159,8 @@ pub(crate) fn decode_f32(dtype: &DType, name: &str, raw: &[u8]) -> Result<Vec<f3
             .chunks_exact(2)
             .map(|c| bf16::from_le_bytes([c[0], c[1]]).to_f32())
             .collect()),
+        DType::F8E4M3 => Ok(raw.iter().map(|&b| f8_e4m3_to_f32(b)).collect()),
+        DType::F8E5M2 => Ok(raw.iter().map(|&b| f8_e5m2_to_f32(b)).collect()),
         DType::I8 => Ok(raw.iter().map(|&b| (b as i8) as f32).collect()),
         DType::U8 => Ok(raw.iter().map(|&b| b as f32).collect()),
         DType::I64
@@ -224,6 +253,8 @@ fn parse_header_entries(
             "F32" => DType::F32,
             "F16" => DType::F16,
             "BF16" => DType::BF16,
+            "F8_E4M3" => DType::F8E4M3,
+            "F8_E5M2" => DType::F8E5M2,
             "I64" => DType::I64,
             "I32" => DType::I32,
             "I16" => DType::I16,

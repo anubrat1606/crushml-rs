@@ -297,6 +297,9 @@ Floating-point tensors (`F64`, `F32`, `F16`, `BF16`) are decoded and swept
 through the `fp32_baseline`, `fp16`, `int8_tensor`, `int8_channel`, and
 `int4_packed` variants. Everything else is left alone (see below).
 
+`F8_E4M3` and `F8_E5M2` tensors can be read and decoded to `f32`, but they are
+already one byte per value, so the sweep copies them through unchanged.
+
 **Why are non-float tensors preserved verbatim?**
 Tensors like `I64` `embeddings.position_ids`, other integer tensors, and
 `BOOL` tensors hold exact values — indices and flags, not weights.

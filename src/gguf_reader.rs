@@ -95,7 +95,7 @@ impl GgufType {
                     DType::F64 | DType::I64 | DType::U64 => 8,
                     DType::F32 | DType::I32 | DType::U32 => 4,
                     DType::F16 | DType::BF16 | DType::I16 | DType::U16 => 2,
-                    DType::I8 | DType::U8 | DType::BOOL => 1,
+                    DType::F8E4M3 | DType::F8E5M2 | DType::I8 | DType::U8 | DType::BOOL => 1,
                 };
                 (1, bytes)
             }

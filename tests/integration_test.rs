@@ -1893,7 +1893,7 @@ fn test_mmap_and_streaming_reject_malformed_files_identically() {
     cases.push((
         "unsupported_dtype",
         build(
-            br#"{"w":{"dtype":"F8_E4M3","shape":[1],"data_offsets":[0,1]}}"#,
+            br#"{"w":{"dtype":"F4","shape":[1],"data_offsets":[0,1]}}"#,
             &[0],
         ),
     ));
@@ -2390,4 +2390,56 @@ fn test_int4_clip_search_reduces_mse_on_outliers() {
         clip_cos > 0.95,
         "clip search cosine similarity ({clip_cos}) must stay high"
     );
+}
+
+#[test]
+fn test_fp8_bytes_decode_to_f32() {
+    let tensor = |dtype: DType, raw: Vec<u8>| TensorData {
+        name: "w".into(),
+        dtype,
+        shape: vec![raw.len()],
+        raw,
+    };
+
+    // Zero, smallest subnormal, one, minus two, the largest value.
+    let e4m3 = tensor(DType::F8E4M3, vec![0x00, 0x01, 0x38, 0xc0, 0x78, 0x7e]);
+    assert_eq!(
+        e4m3.to_f32().unwrap(),
+        [0.0, 2f32.powi(-9), 1.0, -2.0, 256.0, 448.0]
+    );
+    let nan = tensor(DType::F8E4M3, vec![0x7f, 0xff]).to_f32().unwrap();
+    assert!(nan.iter().all(|v| v.is_nan()));
+
+    let e5m2 = tensor(DType::F8E5M2, vec![0x00, 0x01, 0x3c, 0xc0, 0x7b]);
+    assert_eq!(
+        e5m2.to_f32().unwrap(),
+        [0.0, 2f32.powi(-16), 1.0, -2.0, 57344.0]
+    );
+    let special = tensor(DType::F8E5M2, vec![0x7c, 0xfc, 0x7e])
+        .to_f32()
+        .unwrap();
+    assert_eq!(special[0], f32::INFINITY);
+    assert_eq!(special[1], f32::NEG_INFINITY);
+    assert!(special[2].is_nan());
+}
+
+#[test]
+fn test_fp8_tensors_survive_a_file_roundtrip() {
+    let dir = TempDir::new("crushml_fp8");
+    let path = dir.path().join("fp8.safetensors");
+    let tensors = [DType::F8E4M3, DType::F8E5M2].map(|dtype| TensorData {
+        name: dtype.as_str().into(),
+        dtype,
+        shape: vec![2, 2],
+        raw: vec![0x00, 0x38, 0xbc, 0x7b],
+    });
+    write_safetensors(&path, &tensors, None).unwrap();
+
+    let read = read_safetensors(&path).unwrap();
+    assert_eq!(read.len(), 2);
+    for (got, want) in read.iter().zip(&tensors) {
+        assert_eq!(got.dtype, want.dtype);
+        assert_eq!(got.raw, want.raw);
+        assert!(!got.dtype.is_float());
+    }
 }

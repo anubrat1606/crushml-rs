@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Read `F8_E4M3` and `F8_E5M2` tensors from `.safetensors` files and decode them to `f32`. The quantization sweep copies them through unchanged.
+
 ## [0.1.1] - 2026-12-30
 
 ### Fixed & Improved
